@@ -1,7 +1,9 @@
 // Подпись тонкого arm64 Mach-O (библиотеки или исполняемого файла) — то же, что codesign для iOS:
 // SuperBlob { CodeDirectory v0x20400 (SHA-256, страницы 16 КБ, идентификатор, команда, исполняемый сегмент),
-// пустые требования, CMS }. Старая подпись заменяется (LC_CODE_SIGNATURE остаётся на своём месте); нет её —
-// команда добавляется в запас после команд загрузки. Подпись — в конце __LINKEDIT.
+// пустые требования, права в XML (слот −5) и в DER (слот −7, DEREntitlements), CMS }. Старая подпись
+// заменяется (LC_CODE_SIGNATURE остаётся на своём месте); нет её — команда добавляется в запас после команд
+// загрузки. Подпись — в конце __LINKEDIT. Права — из профиля приложения-хоста: с iOS 27.2 AMFI грузит в
+// процесс только код с правами из этого профиля, причём только в DER-виде.
 
 import CryptoKit
 import Foundation
@@ -10,14 +12,16 @@ public enum MachOSigner {
     static let pageShift: UInt8 = 14  // 16 КБ, как у codesign для iOS
     static let cmsReserve = 12 * 1024  // место под CMS: три сертификата и подпись RSA — около 5 КБ
 
-    public static func sign(file url: URL, identifier: String, identity: SigningIdentity) throws {
+    public static func sign(file url: URL, identifier: String, identity: SigningIdentity,
+                            entitlements: [UInt8]? = nil) throws {
         var data = [UInt8](try Data(contentsOf: url))
-        let signed = try sign(&data, identifier: identifier, identity: identity)
+        let signed = try sign(&data, identifier: identifier, identity: identity, entitlements: entitlements)
         try Data(signed).write(to: url, options: .atomic)
     }
 
-    // Подписанная копия: data — содержимое файла.
-    public static func sign(_ data: inout [UInt8], identifier: String, identity: SigningIdentity) throws -> [UInt8] {
+    // Подписанная копия: data — содержимое файла; entitlements — XML-блоб прав (из профиля приложения-хоста).
+    public static func sign(_ data: inout [UInt8], identifier: String, identity: SigningIdentity,
+                            entitlements: [UInt8]? = nil) throws -> [UInt8] {
         guard data.count > 32, read32(data, 0) == 0xfeedfacf else { throw SignError.badMachO("not a thin 64-bit file") }
         let filetype = read32(data, 12)
         let ncmds = Int(read32(data, 16)), sizeofcmds = Int(read32(data, 20))
@@ -60,13 +64,21 @@ public enum MachOSigner {
         let pageSize = 1 << Int(pageShift)
         let codeSlots = (codeLimit + pageSize - 1) / pageSize
         let ident = Array(identifier.utf8) + [0], team = Array(identity.teamID.utf8) + [0]
-        let specialSlots = 2  // −1 Info.plist (нет), −2 требования
+        // Слоты −1…−specialSlots: −7 права (DER), −5 права (XML), −2 требования, −1 Info.plist (нет).
+        let entXML = entitlements.map { be32(0xfade7171) + be32(UInt32(8 + $0.count)) + $0 }
+        let entDER = entitlements.flatMap(DEREntitlements.encode(xml:)).map { be32(0xfade7172) + be32(UInt32(8 + $0.count)) + $0 }
+        let specialSlots: Int
+        if entDER != nil { specialSlots = 7 } else if entXML != nil { specialSlots = 5 } else { specialSlots = 2 }
         let cdHeader = 88
         let hashOffset = cdHeader + ident.count + team.count + specialSlots * 32
         let cdSize = hashOffset + codeSlots * 32
         let requirements: [UInt8] = be32(0xfade0c01) + be32(12) + be32(0)
-        let superHeader = 12 + 3 * 8
-        let total = (superHeader + cdSize + requirements.count + 8 + cmsReserve + 15) & ~15
+        var parts: [(UInt32, [UInt8])] = [(0, [])]  // CodeDirectory встаёт на своё место ниже
+        parts.append((2, requirements))
+        if let entXML { parts.append((5, entXML)) }
+        if let entDER { parts.append((7, entDER)) }
+        let superHeader = 12 + (parts.count + 1) * 8
+        let total = (superHeader + cdSize + parts.map { 8 + $0.1.count }.reduce(0, +) + 8 + cmsReserve + 15) & ~15
 
         // Заголовок файла — до хеширования: размеры подписи и __LINKEDIT входят в первую страницу.
         write32(&data, signature + 8, UInt32(codeLimit))
@@ -82,9 +94,14 @@ public enum MachOSigner {
         let execFlags: UInt64 = filetype == 2 ? 1 : 0  // CS_EXECSEG_MAIN_BINARY у исполняемого
         cd += be64(read64(data, text + 40)) + be64(read64(data, text + 48)) + be64(execFlags)
         cd += ident + team
-        cd += [UInt8](repeating: 0, count: 32)                                                // −2… заполняется ниже
-        cd += [UInt8](repeating: 0, count: 32)                                                // −1 Info.plist
-        cd.replaceSubrange(hashOffset - 64..<hashOffset - 32, with: [UInt8](SHA256.hash(data: requirements)))
+        cd += [UInt8](repeating: 0, count: specialSlots * 32)                                 // −1…, ниже
+        func special(_ slot: Int, _ blob: [UInt8]) {                                          // slot 2 = −2
+            let at = hashOffset - slot * 32
+            cd.replaceSubrange(at..<at + 32, with: [UInt8](SHA256.hash(data: blob)))
+        }
+        special(2, requirements)
+        if let entXML { special(5, entXML) }
+        if let entDER { special(7, entDER) }
         for page in 0..<codeSlots {
             let start = page * pageSize
             cd += [UInt8](SHA256.hash(data: data[start..<min(start + pageSize, codeLimit)]))
@@ -93,16 +110,18 @@ public enum MachOSigner {
 
         let cms = try CMS.signature(codeDirectory: cd, identity: identity)
         let cmsBlob = be32(0xfade0b01) + be32(UInt32(8 + cms.count)) + cms
-        guard superHeader + cd.count + requirements.count + cmsBlob.count <= total else {
+        guard superHeader + cdSize + parts.map({ 8 + $0.1.count }).reduce(0, +) + cmsBlob.count <= total else {
             throw SignError.signature("CMS larger than reserved")
         }
-        var blob = be32(0xfade0cc0) + be32(0) + be32(3)
+        parts[0].1 = cd
+        parts.append((0x10000, cmsBlob))
+        var blob = be32(0xfade0cc0) + be32(0) + be32(UInt32(parts.count))
         var at = superHeader
-        for (type, part) in [(UInt32(0), cd), (2, requirements), (0x10000, cmsBlob)] {
+        for (type, part) in parts {
             blob += be32(type) + be32(UInt32(at))
             at += part.count
         }
-        blob += cd + requirements + cmsBlob
+        for (_, part) in parts { blob += part }
         blob.replaceSubrange(4..<8, with: be32(UInt32(blob.count)))
         blob += [UInt8](repeating: 0, count: total - blob.count)
         return data + blob

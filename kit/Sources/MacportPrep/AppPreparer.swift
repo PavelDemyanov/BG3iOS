@@ -4,7 +4,8 @@
 //   Contents/Frameworks) и правится (BinaryPatches); libsteam_api.dylib заменяется нашей;
 // - заменители (MP*.dylib) кладутся в Contents/Frameworks;
 // - у .metallib сбрасывается бит macOS в заголовке;
-// - каждый Mach-O подписывается удостоверением хоста (MachOSigner): iOS загружает только библиотеки той же команды.
+// - каждый Mach-O подписывается удостоверением хоста (MachOSigner): iOS загружает только библиотеки той же команды,
+//   а с iOS 27.2 — ещё и только код с правами из профиля самого приложения (entitlements).
 // Повторный запуск безопасен: уже переделанный файл (MH_DYLIB с платформой iOS) только переподписывается.
 
 import Foundation
@@ -14,12 +15,17 @@ public struct AppPreparer {
     public let app: URL       // …/Имя.app
     public let shims: URL     // папка с MP*.dylib и libsteam_api.dylib
     public let identity: SigningIdentity?
+    public let entitlements: [UInt8]?  // XML-блоб прав из embedded.mobileprovision приложения
+    public let identifier: String?    // имя в CodeDirectory у всех Mach-O — имя бандла приложения (для AMFI)
     public var log: (String) -> Void = { _ in }
 
-    public init(app: URL, shims: URL, identity: SigningIdentity?, log: @escaping (String) -> Void = { _ in }) {
+    public init(app: URL, shims: URL, identity: SigningIdentity?, entitlements: [UInt8]? = nil,
+                identifier: String? = nil, log: @escaping (String) -> Void = { _ in }) {
         self.app = app
         self.shims = shims
         self.identity = identity
+        self.entitlements = entitlements
+        self.identifier = identifier
         self.log = log
     }
 
@@ -67,7 +73,8 @@ public struct AppPreparer {
     func write(_ data: [UInt8], to file: URL) throws {
         var bytes = data
         let signed = try identity.map {
-            try MachOSigner.sign(&bytes, identifier: file.deletingPathExtension().lastPathComponent, identity: $0)
+            try MachOSigner.sign(&bytes, identifier: identifier ?? file.deletingPathExtension().lastPathComponent,
+                                 identity: $0, entitlements: entitlements)
         } ?? bytes
         try Data(signed).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)

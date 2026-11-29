@@ -516,8 +516,13 @@ final class SteamCenter: ObservableObject {
             throw SteamError.notFound("the app has no shims")
         }
         let started = Date()
+        let entitlements = CertificateStore.hostEntitlements
+        let identifier = CertificateStore.hostIdentifier
+        say(entitlements == nil ? "no provisioning profile: signing without entitlements"
+                                : "signing with the app's entitlements as \(identifier ?? "-")")
         try await Task.detached(priority: .userInitiated) {
-            try AppPreparer(app: app, shims: shims, identity: identity, log: { self.say($0) }).prepare()
+            try AppPreparer(app: app, shims: shims, identity: identity, entitlements: entitlements,
+                            identifier: identifier, log: { self.say($0) }).prepare()
         }.value
         try Data(preparedStamp.utf8).write(to: marker)
         say(String(format: "Prepared in %.1f s. Ready to play.", Date().timeIntervalSince(started)))
