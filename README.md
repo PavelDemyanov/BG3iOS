@@ -204,6 +204,7 @@ usual way: AltServer → **Install AltStore**.
 | **Not enough space** | The game needs about 165 GB free. Free up space and tap Download again. |
 | The download stopped | Tap **Resume Download**. Keep BG3iOS on screen while it downloads. |
 | **Baldur's Gate 3 is not in this Steam library** | Sign in with the Steam account that bought the game. |
+| **Play** shows a black or white screen and `mac.log` says **code signature invalid** | iOS 27.2 and later load the game only if it carries the app's own entitlements (from the profile AltStore signed BG3iOS with). Install the current BG3iOS, then tap **Prepare Again**; it re-signs the game with them. |
 
 Found a bug? [Open an issue](https://github.com/PavelDemyanov/BG3iOS/issues) and say which iPhone and iOS version you
 use.

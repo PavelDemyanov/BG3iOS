@@ -87,14 +87,39 @@ enum CertificateStore {
 
     // Команда, которой подписано само приложение: из embedded.mobileprovision (plist внутри подписи CMS).
     static var hostTeamID: String? {
-        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
-              let data = try? Data(contentsOf: url),
-              let start = data.range(of: Data("<?xml".utf8)), let end = data.range(of: Data("</plist>".utf8)),
-              let plist = try? PropertyListSerialization.propertyList(
-                  from: data[start.lowerBound..<end.upperBound], format: nil) as? [String: Any],
-              let teams = plist["TeamIdentifier"] as? [String] else { return nil }
+        guard let teams = hostProfile?["TeamIdentifier"] as? [String] else { return nil }
         return teams.first
     }
+
+    // Права приложения из его профиля: с iOS 27.2 AMFI грузит в процесс только код с теми же правами
+    // (иначе — «Local Profile has non-matching application-identifier» и «code signature invalid»). XML-блоб
+    // для MachOSigner; nil — профиля нет (сборка разработчика без него).
+    static let hostEntitlements: [UInt8]? = {
+        guard let entitlements = hostProfile?["Entitlements"] as? [String: Any],
+              let xml = try? PropertyListSerialization.data(fromPropertyList: entitlements, format: .xml, options: 0)
+        else { return nil }
+        return [UInt8](xml)
+    }()
+
+    // Идентификатор кода для подписи (имя в CodeDirectory). AMFI сравнивает application-identifier профиля с
+    // «команда.идентификатор» файла, поэтому у всех Mach-O игры он — имя бандла приложения из профиля
+    // (Documents/Games/…/Baldur's Gate 3, а не «MPCocoa»). nil — до имени файла, как у codesign по умолчанию.
+    static var hostIdentifier: String? {
+        if let appID = (hostProfile?["Entitlements"] as? [String: Any])?["application-identifier"] as? String,
+           let dot = appID.firstIndex(of: ".") {
+            return String(appID[appID.index(after: dot)...])
+        }
+        return Bundle.main.bundleIdentifier
+    }
+
+    private static let hostProfile: [String: Any]? = {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: url),
+              let start = data.range(of: Data("<?xml".utf8)), let end = data.range(of: Data("</plist>".utf8))
+        else { return nil }
+        return try? PropertyListSerialization.propertyList(
+            from: data[start.lowerBound..<end.upperBound], format: nil) as? [String: Any]
+    }()
 
     private static func store(_ data: Data, account: String) {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,

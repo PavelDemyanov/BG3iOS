@@ -37,8 +37,11 @@ enum PrepareRun {
                 }
                 let start = Date()
                 say("подготовка \(name).app, команда \(identity.teamID)")
+                let entitlements = DispatchQueue.main.sync { MainActor.assumeIsolated { CertificateStore.hostEntitlements } }
+                let identifier = DispatchQueue.main.sync { MainActor.assumeIsolated { CertificateStore.hostIdentifier } }
                 try AppPreparer(app: documents.appendingPathComponent("MacApps/\(name).app"), shims: shims,
-                                identity: identity, log: { say($0) }).prepare()
+                                identity: identity, entitlements: entitlements, identifier: identifier,
+                                log: { say($0) }).prepare()
                 say(String(format: "готово за %.1f с", Date().timeIntervalSince(start)))
             } catch {
                 say("ошибка: \(error)")
