@@ -35,6 +35,18 @@ enum MacRunner {
         return unsafeBitCast(symbol, to: Seconds.self)()
     }
 
+    // Сколько памяти занимает процесс (phys_footprint), МБ; −1 — не узнать.
+    static func footprintMB() -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return kr == KERN_SUCCESS ? Int(info.phys_footprint >> 20) : -1
+    }
+
     static func thermal() -> String {
         switch ProcessInfo.processInfo.thermalState {
         case .nominal: "норма"
@@ -46,7 +58,20 @@ enum MacRunner {
     }
 
     // app — путь к приложению (игра из Steam: Documents/Games/<папка>/<имя>.app); без него — по имени.
+    nonisolated(unsafe) static var started = false
     static func run(name: String, fps: Bool = false, app explicit: URL? = nil) {
+        // Программа запускается один раз за процесс: повторный вызов стёр бы журнал, а второй main повис бы внутри
+        // цикла первого (NSApp уже есть) — чёрный экран без кадров.
+        guard !started else { return }
+        started = true
+        // Отчёт об ошибке (LaunchReport): шапка с версией BG3iOS — сейчас, пока Bundle.main ещё наш.
+        // Метка «запуск идёт», сторож кадров и отчёт о выходе — только у игры из Steam: у Mac-программ разработчика
+        // кадров Metal может не быть вовсе.
+        let isGame = explicit != nil
+        MainActor.assumeIsolated { LaunchReport.gameStarting(mark: isGame) }
+        func fail(_ title: String, _ reason: String) {
+            MainActor.assumeIsolated { LaunchReport.show(title: title, reason: reason) }
+        }
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let logPath = documents.appendingPathComponent("mac.log").path
         try? FileManager.default.removeItem(atPath: logPath)
@@ -85,6 +110,7 @@ enum MacRunner {
                 String(format: "видеокарта %.0f мс/кадр (сумма буферов), занята %.0f%% по времени; телефон: %@%@",
                        gpuPerFrame, (busy - lastBusy) / 10 * 100, MacRunner.thermal(),
                        ProcessInfo.processInfo.isLowPowerModeEnabled ? ", энергосбережение" : ""))
+            if lastFrames == 0, frames > 0 { DispatchQueue.main.async { LaunchReport.gameShowedFrame() } }
             lastFrames = frames
             lastGPU = gpu
             lastBusy = busy
@@ -129,6 +155,8 @@ enum MacRunner {
         say("путь \(app.path), есть: \(FileManager.default.fileExists(atPath: app.path))")
         guard let bundle = Bundle(url: app) else {
             say("Bundle(url:) — nil")
+            fail("The game files were not found", "No app bundle at \(app.path) (exists: "
+                 + "\(FileManager.default.fileExists(atPath: app.path))). Download or prepare the game again.")
             return
         }
         say("Bundle: id \(bundle.bundleIdentifier ?? "-"), info \(bundle.infoDictionary?.count ?? -1) ключей, " +
@@ -137,6 +165,8 @@ enum MacRunner {
         // в Contents/MacOS не находит: путь — по CFBundleExecutable.
         guard let exeName = bundle.infoDictionary?["CFBundleExecutable"] as? String else {
             say("нет CFBundleExecutable")
+            fail("The game is damaged", "Its Info.plist has no CFBundleExecutable (\(app.path)). "
+                 + "Delete the game and download it again.")
             return
         }
         let executable = app.appendingPathComponent("Contents/MacOS/\(exeName)")
@@ -145,11 +175,14 @@ enum MacRunner {
         say("главный бандл теперь \(Bundle.main.bundlePath), ресурсы \(Bundle.main.resourcePath ?? "-")")
 
         guard let handle = dlopen(executable.path, RTLD_NOW | RTLD_GLOBAL) else {
-            say("dlopen: \(String(cString: dlerror()))")
+            let error = String(cString: dlerror())
+            say("dlopen: \(error)")
+            fail("iOS refused to load the game", "dlopen: \(error)")
             return
         }
         guard let entry = mainEntry(path: executable.path) else {
             say("нет LC_MAIN")
+            fail("The game is damaged", "The game executable has no entry point (LC_MAIN): \(executable.path).")
             return
         }
         say("загружено, handle \(handle), main \(entry)")
@@ -164,7 +197,19 @@ enum MacRunner {
             say("вызываю main")
             let code = main(1, &argv, &env, &apple)
             say("main вернул \(code)")
+            // Выход из игры её же меню — не ошибка; ошибка — если она так и не показала ни кадра или вернула не 0.
+            if isGame, MacRunner.frames() == 0 || code != 0 {
+                fail("The game quit while starting", "Its main function returned \(code) after "
+                     + "\(MacRunner.frames()) frames.")
+            }
         }
+        // Сторож: 90 с после вызова main без единого кадра — игра зависла при загрузке (так выглядел двойной запуск).
+        if isGame { DispatchQueue.main.asyncAfter(deadline: .now() + 90) {
+            guard MacRunner.frames() == 0 else { return }
+            say("90 с без кадров")
+            fail("The game shows no picture", "Baldur's Gate 3 has not drawn a single frame in 90 seconds after "
+                 + "starting. Memory used: \(MacRunner.footprintMB()) MB.")
+        } }
         CFRunLoopWakeUp(CFRunLoopGetMain())
     }
 

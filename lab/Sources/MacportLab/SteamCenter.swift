@@ -145,7 +145,20 @@ final class SteamCenter: ObservableObject {
     var preparedMarker: URL? { gameFolder?.appendingPathComponent(".macport-prepared") }
     // Содержимое метки: сборка игры из Steam и отпечаток заменителей в бандле. Подготовка кладёт заменители в игру
     // один раз, а новая версия BG3iOS могла привезти другие (например, MPMetal) — по метке видно, что пора заново.
-    var preparedStamp: String { (receipt?.buildID.map(String.init) ?? "") + " shims " + Self.shimsFingerprint }
+    // Ещё в метке — способ подписи: с 1.6 библиотеки игры подписываются правами из профиля приложения
+    // (CertificateStore.hostEntitlements), и игру, подписанную раньше без них, надо переподписать; профиль с другими
+    // правами (например, другой application-identifier после переустановки) — тоже повод.
+    var preparedStamp: String {
+        (receipt?.buildID.map(String.init) ?? "") + " shims " + Self.shimsFingerprint + " signing " + Self.signingFingerprint
+    }
+
+    static let signingFingerprint: String = {
+        var hash = SHA256()
+        hash.update(data: Data("entitlements-v1".utf8))
+        hash.update(data: Data(CertificateStore.hostEntitlements ?? []))
+        hash.update(data: Data((CertificateStore.hostIdentifier ?? "").utf8))
+        return hash.finalize().prefix(8).map { String(format: "%02x", $0) }.joined()
+    }()
 
     static let shimsFingerprint: String = {
         guard let dir = Bundle.main.url(forResource: "shims", withExtension: nil),
@@ -516,8 +529,13 @@ final class SteamCenter: ObservableObject {
             throw SteamError.notFound("the app has no shims")
         }
         let started = Date()
+        let entitlements = CertificateStore.hostEntitlements
+        let identifier = CertificateStore.hostIdentifier
+        say(entitlements == nil ? "no provisioning profile: signing without entitlements"
+                                : "signing with the app's entitlements as \(identifier ?? "-")")
         try await Task.detached(priority: .userInitiated) {
-            try AppPreparer(app: app, shims: shims, identity: identity, log: { self.say($0) }).prepare()
+            try AppPreparer(app: app, shims: shims, identity: identity, entitlements: entitlements,
+                            identifier: identifier, log: { self.say($0) }).prepare()
         }.value
         try Data(preparedStamp.utf8).write(to: marker)
         say(String(format: "Prepared in %.1f s. Ready to play.", Date().timeIntervalSince(started)))

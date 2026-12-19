@@ -204,9 +204,10 @@ usual way: AltServer → **Install AltStore**.
 | **Not enough space** | The game needs about 165 GB free. Free up space and tap Download again. |
 | The download stopped | Tap **Resume Download**. Keep BG3iOS on screen while it downloads. |
 | **Baldur's Gate 3 is not in this Steam library** | Sign in with the Steam account that bought the game. |
+| **Baldur's Gate 3 could not start** after **Play** | The screen says what went wrong and shows the end of the log. Tap **Copy Report** or **Share Log**, or take a screenshot, and attach it to an [issue](https://github.com/PavelDemyanov/BG3iOS/issues). |
 
 Found a bug? [Open an issue](https://github.com/PavelDemyanov/BG3iOS/issues) and say which iPhone and iOS version you
-use.
+use. If the game didn't start, attach the report from the error screen.
 
 ## Disclaimer
 

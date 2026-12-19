@@ -207,8 +207,9 @@ BG3iOS свой сертификат. Мы сделали исправленну
 | **Не хватает места** | Для игры нужно около 165 ГБ свободного места. Освободите место и снова нажмите Download. |
 | Загрузка остановилась | Нажмите **Resume Download**. Пока идёт загрузка, держите BG3iOS на экране. |
 | **Baldur's Gate 3 is not in this Steam library** | Войдите в ту учётную запись Steam, где куплена игра. |
+| После **Play** — экран **Baldur's Gate 3 could not start** | На нём написано, что пошло не так, и показан конец журнала. Нажмите **Copy Report** или **Share Log** либо сделайте снимок экрана и приложите к [issue](https://github.com/PavelDemyanov/BG3iOS/issues). |
 
-Нашли ошибку? [Создайте issue](https://github.com/PavelDemyanov/BG3iOS/issues) и укажите модель iPhone и версию iOS.
+Нашли ошибку? [Создайте issue](https://github.com/PavelDemyanov/BG3iOS/issues) и укажите модель iPhone и версию iOS. Если игра не запустилась, приложите отчёт с экрана ошибки.
 
 ## Отказ от ответственности
 

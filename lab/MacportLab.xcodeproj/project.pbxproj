@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		16ED1E1757BB4D14CEEE98CD /* LaunchReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6059C39863B3164904FFF41 /* LaunchReport.swift */; };
 		18DACC921E08278ACF127FBD /* TouchGamepad.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB91DF3008BA66CD1D18665A /* TouchGamepad.swift */; };
 		19C59A36F61F097281F4438B /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CC28E119202CFDE10C4DE52 /* App.swift */; };
 		27E37C9B859D3201768BED0F /* CertificateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49FC4ADD64D690A0897C71C9 /* CertificateStore.swift */; };
@@ -49,6 +50,7 @@
 		8F233831647BDA1158A7EB27 /* kit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = kit; path = ../kit; sourceTree = SOURCE_ROOT; };
 		A91E41B915401133FFF55E6C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BE492AB92DBFF9B6CEF04146 /* SteamCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SteamCenter.swift; sourceTree = "<group>"; };
+		C6059C39863B3164904FFF41 /* LaunchReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchReport.swift; sourceTree = "<group>"; };
 		CB91DF3008BA66CD1D18665A /* TouchGamepad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TouchGamepad.swift; sourceTree = "<group>"; };
 		CFA60D0A66D2D77B867C3B8F /* PrepareRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrepareRun.swift; sourceTree = "<group>"; };
 		E52F0A8693E1E7ADD4862E08 /* shims */ = {isa = PBXFileReference; lastKnownFileType = folder; name = shims; path = ../build/shims; sourceTree = SOURCE_ROOT; };
@@ -84,6 +86,7 @@
 				04788333754105229892BF2A /* FPSOverlay.swift */,
 				43D4096DAE973B31E2EB7B5A /* HomeView.swift */,
 				27E2E7090015162B343FBAE0 /* Info.plist */,
+				C6059C39863B3164904FFF41 /* LaunchReport.swift */,
 				7E0B3A0F342DC5447DFE67E1 /* MacportLab.entitlements */,
 				0083016649E6B2873BFEF5EB /* MacRunner.swift */,
 				CFA60D0A66D2D77B867C3B8F /* PrepareRun.swift */,
@@ -240,6 +243,7 @@
 				38AF4E2E51544D53F71A2500 /* Controls.swift in Sources */,
 				DB6E3AE4A4E50A113CAE0214 /* FPSOverlay.swift in Sources */,
 				C12BCE1E8F82C23885AA165E /* HomeView.swift in Sources */,
+				16ED1E1757BB4D14CEEE98CD /* LaunchReport.swift in Sources */,
 				577D09660BAAB37AE0B701A5 /* MacRunner.swift in Sources */,
 				ADC7C44C9888A10BA3865CF7 /* PrepareRun.swift in Sources */,
 				6534499F249B5182681AF9FA /* SignTest.swift in Sources */,

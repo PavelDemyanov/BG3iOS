@@ -20,6 +20,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 // iOS 27 требует жизненный цикл сцен: окно создаётся для сцены.
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
+    private var launching = false  // игра запускается или уже идёт (Play нажат)
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
@@ -94,18 +95,28 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                     self?.window?.rootViewController?.present(alert, animated: true)
                     return
                 }
+                // Одна игра на процесс. До запуска идёт синхронизация Steam Cloud (до 45 с), кнопки Play всё это время
+                // нажимаются; второе нажатие запускало игру повторно — второй main повисал внутри первого, и вместо
+                // игры оставался чёрный экран с именем приложения.
+                guard let self, !self.launching else { return }
+                self.launching = true
                 Task { @MainActor in
                     await SteamCenter.shared.beforePlay()
-                    guard await SteamCenter.shared.prepareIfStale() else { return }
+                    guard await SteamCenter.shared.prepareIfStale() else {
+                        self.launching = false
+                        return
+                    }
                     BG3Graphics.applyIfMissing()
                     BG3Graphics.enableFrameCapOnce()
                     BG3Language.apply(to: app)
-                    self?.start(.game(app, fps: fps))
+                    self.start(.game(app, fps: fps))
                 }
             }))
             navigation.viewControllers = [home]
             navigation.navigationBar.prefersLargeTitles = true
             window?.rootViewController = navigation
+            // Прошлый запуск игры оборвался до первого кадра — отчёт с его журналом (LaunchReport).
+            DispatchQueue.main.async { LaunchReport.checkPreviousLaunch() }
         }
     }
 
