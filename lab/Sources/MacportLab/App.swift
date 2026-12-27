@@ -108,6 +108,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                     }
                     BG3Graphics.applyIfMissing()
                     BG3Graphics.enableFrameCapOnce()
+                    BG3Graphics.fixResolution()
                     BG3Language.apply(to: app)
                     self.start(.game(app, fps: fps))
                 }

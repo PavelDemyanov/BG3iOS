@@ -31,9 +31,9 @@ enum TouchGamepad {
     private static var manualHandlers = false
     private static var window: UIWindow?
     private static var view: GamepadView?
-    private static var log: (String) -> Void = { _ in }
+    fileprivate static var log: (String) -> Void = { _ in }
     private static var waiting: NSObjectProtocol?
-    private static let haptic = UIImpactFeedbackGenerator(style: .light)
+    fileprivate static let haptic = UIImpactFeedbackGenerator(style: .light)
     private static var arrows: Set<Button> = []  // нажатые стрелки крестовины
 
     enum Button { case a, b, x, y, lb, rb, lt, rt, view, menu, up, down, left, right, l3, r3 }
@@ -321,6 +321,14 @@ private final class GamepadView: UIView {
     // Режим мыши (только с кнопками на экране): вся картинка — мышь, стиков нет. Мышь — один палец, первый.
     private var mouseMode = false
     private var mouseTouch: ObjectIdentifier?
+    // iPhone Duo: блоки кнопок, которые игрок двигает и меняет в размере (GamepadLayout).
+    private var layout = GamepadLayout.load()
+    private let grips = Dictionary(uniqueKeysWithValues: GamepadBlock.allCases.map { ($0, GripDot()) })
+    private let resizeHandle = ResizeHandle()
+    private var resizing: GamepadBlock?  // у какого блока стрелка размера
+    private var resizeStart: (corner: CGPoint, fixed: CGPoint)?  // углы блока, когда стрелку взяли
+    private var hideResize: DispatchWorkItem?
+    private static let resizeSeconds = 5.0  // стрелку не трогают — прячется
     var shape = TouchGamepad.Shape.bars  // форма окна (TouchGamepad.shape), обновляется при раскладке
     // Сложенный Duo: чёрный экран с просьбой раскрыть, касания до игры не доходят.
     private let foldedCover: UILabel = {
@@ -344,6 +352,7 @@ private final class GamepadView: UIView {
                 view.isHidden = !showsButtons
                 view.release()
             }
+            updateGrips()
             guard !showsButtons else { return }
             mouseMode = false
             keyboard.hide()
@@ -376,7 +385,10 @@ private final class GamepadView: UIView {
         isMultipleTouchEnabled = true
         for (view, button) in buttons {
             view.onChange = { [weak self] pressed in
-                if pressed { self?.mouseMode = false }  // кнопка геймпада — снова геймпад
+                if pressed {
+                    self?.mouseMode = false  // кнопка геймпада — снова геймпад
+                    self?.endResizing()
+                }
                 TouchGamepad.set(button, pressed: pressed)
             }
             view.isHidden = true
@@ -394,6 +406,7 @@ private final class GamepadView: UIView {
             if shown { self?.mouseMode = true }
         }
         addSubview(keyboard)
+        setUpGrips()
         addSubview(foldedCover)
         FPSOverlay.shared.attachToggle(to: self, target: self, action: #selector(statsGesture(_:)))
     }
@@ -430,6 +443,7 @@ private final class GamepadView: UIView {
             self.shape = shape
             TouchGamepad.updateButtons()
         }
+        updateGrips()
         if shape != .bars {
             layoutOverPicture()
             return
@@ -479,44 +493,175 @@ private final class GamepadView: UIView {
 
     // iPhone Duo раскрыт: боковых полос нет, картинка во весь экран, кнопки поверх неё, полупрозрачные. По нижним
     // углам, куда ложатся большие пальцы: справа ромб ABXY, над ним RT и RB; слева крестовина, над ней LT и LB.
-    // «Вид», «Меню» и клавиатура — в ряд сверху посередине. Стики, как и на длинном экране, — под пальцем на картинке.
+    // «Вид», «Меню» и клавиатура — в ряд сверху посередине. Игрок может передвинуть каждый из трёх блоков, а боковые —
+    // и увеличить или уменьшить (GamepadLayout). Стики, как и на длинном экране, — под пальцем на картинке.
     // Размеры — на внутренний экран (высота 669 точек), на другой высоте — в масштабе. На сложенном Duo раскладка та
     // же, но кнопки спрятаны (TouchGamepad.updateButtons).
     private func layoutOverPicture() {
-        let w = bounds.width, h = bounds.height, s = min(1.2, max(0.7, h / 669))
-        func box(_ cx: CGFloat, _ cy: CGFloat, _ bw: CGFloat, _ bh: CGFloat) -> CGRect {
-            CGRect(x: cx - bw * s / 2, y: cy - bh * s / 2, width: bw * s, height: bh * s)
-        }
-        var frames: [TouchGamepad.Button: CGRect] = [:]
-        // Ромб: центр, смещение кнопок от центра, размер кнопки; кнопки — верх, лево, право, низ.
-        func diamond(_ cx: CGFloat, _ cy: CGFloat, _ off: CGFloat, _ size: CGFloat, _ b: [TouchGamepad.Button]) {
-            frames[b[0]] = box(cx, cy - off * s, size, size)
-            frames[b[1]] = box(cx - off * s, cy, size, size)
-            frames[b[2]] = box(cx + off * s, cy, size, size)
-            frames[b[3]] = box(cx, cy + off * s, size, size)
-        }
         gameRect = bounds
-        stickRadius = 64 * s
-        let cy = h - 96 * s, lx = 96 * s, rx = w - 96 * s
-        diamond(rx, cy, 50, 52, [.y, .x, .b, .a])
-        diamond(lx, cy, 48, 46, [.up, .left, .right, .down])
-        frames[.lb] = box(lx, cy - 112 * s, 100, 34)
-        frames[.lt] = box(lx, cy - 156 * s, 100, 42)
-        frames[.rb] = box(rx, cy - 112 * s, 100, 34)
-        frames[.rt] = box(rx, cy - 156 * s, 100, 42)
-        frames[.view] = box(w / 2 - 44 * s, 26 * s, 36, 36)
-        frames[.menu] = box(w / 2, 26 * s, 36, 36)
-        mouseRect = CGRect(x: Self.mouseInset, y: 0, width: w - 2 * Self.mouseInset, height: h / 3)
+        stickRadius = 64 * pictureScale
+        mouseRect = CGRect(x: Self.mouseInset, y: 0, width: bounds.width - 2 * Self.mouseInset, height: bounds.height / 3)
+        for block in GamepadBlock.allCases { layoutBlock(block) }
+    }
+
+    private var pictureScale: CGFloat { min(1.2, max(0.7, bounds.height / 669)) }
+
+    // Где точка блока и сколько точек экрана в единице его раскладки.
+    private func placement(of block: GamepadBlock) -> (center: CGPoint, unit: CGFloat) {
+        let place = layout[block], unit = pictureScale * (place?.scale ?? 1)
+        let center = place.map { CGPoint(x: $0.x * bounds.width, y: $0.y * bounds.height) }
+            ?? block.home(in: bounds, s: pictureScale)
+        return (block.clamp(center, unit: unit, in: bounds), unit)
+    }
+
+    // Кнопки блока — вокруг его точки. Границы блоков (GamepadBlock.extent) — по этим числам, менять вместе.
+    private func layoutBlock(_ block: GamepadBlock) {
+        let (c, u) = placement(of: block)
+        var frames: [TouchGamepad.Button: CGRect] = [:]
+        func box(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
+            CGRect(x: c.x + (x - w / 2) * u, y: c.y + (y - h / 2) * u, width: w * u, height: h * u)
+        }
+        // Ромб: смещение кнопок от центра, размер кнопки; кнопки — верх, лево, право, низ.
+        func diamond(_ off: CGFloat, _ size: CGFloat, _ b: [TouchGamepad.Button]) {
+            frames[b[0]] = box(0, -off, size, size)
+            frames[b[1]] = box(-off, 0, size, size)
+            frames[b[2]] = box(off, 0, size, size)
+            frames[b[3]] = box(0, off, size, size)
+        }
+        switch block {
+        case .right:
+            diamond(50, 52, [.y, .x, .b, .a])
+            frames[.rb] = box(0, -112, 100, 34)
+            frames[.rt] = box(0, -156, 100, 42)
+        case .left:
+            diamond(48, 46, [.up, .left, .right, .down])
+            frames[.lb] = box(0, -112, 100, 34)
+            frames[.lt] = box(0, -156, 100, 42)
+        case .top:
+            frames[.view] = box(-132, 0, 36, 36)
+            frames[.menu] = box(-88, 0, 36, 36)
+            keyboardButton.frame = box(-44, 0, 36, 36)
+            keyboardButton.scale = 1.1 * u
+            keyboardButton.alpha = 0.8
+        }
         for (view, button) in buttons {
             guard let frame = frames[button] else { continue }
             view.frame = frame
-            view.scale = 1.1 * s
+            view.scale = 1.1 * u
             view.cornerRadius = 0  // курки не в углу экрана — обычный прямоугольник (PadButton.cornerPath)
             view.alpha = 0.8
         }
-        keyboardButton.frame = box(w / 2 + 44 * s, 26 * s, 36, 36)
-        keyboardButton.scale = 1.1 * s
-        keyboardButton.alpha = 0.8
+        grips[block]?.place(at: c, unit: u)
+        if resizing == block { placeResizeHandle() }
+    }
+
+    // MARK: Перетаскивание и размер блоков (iPhone Duo)
+
+    private func setUpGrips() {
+        for (block, grip) in grips {
+            grip.onDrag = { [weak self] point in self?.move(block, to: point) }
+            grip.onDragEnd = { [weak self] in
+                self?.saveLayout()
+                self?.hideResizeLater()
+            }
+            if block.resizable { grip.onLongPress = { [weak self] in self?.toggleResizing(block) } }
+            grip.isHidden = true
+            addSubview(grip)
+        }
+        resizeHandle.isHidden = true
+        resizeHandle.onStart = { [weak self] in
+            guard let self, let block = resizing else { return }
+            hideResize?.cancel()
+            let box = frame(of: block), left = resizeHandle.left
+            resizeStart = (CGPoint(x: left ? box.minX : box.maxX, y: box.minY),
+                           CGPoint(x: left ? box.maxX : box.minX, y: box.maxY))
+        }
+        resizeHandle.onDrag = { [weak self] shift in self?.resize(by: shift) }
+        resizeHandle.onEnd = { [weak self] in
+            self?.resizeStart = nil
+            self?.saveLayout()
+            self?.hideResizeLater()
+        }
+        addSubview(resizeHandle)
+    }
+
+    // Точки видны только вместе с кнопками поверх картинки.
+    private func updateGrips() {
+        let show = showsButtons && shape == .overPicture
+        for grip in grips.values where grip.isHidden == show {
+            grip.isHidden = !show
+            if !show { grip.finish() }
+        }
+        if !show { endResizing() }
+    }
+
+    private func frame(of block: GamepadBlock) -> CGRect {
+        let (c, u) = placement(of: block), e = block.extent
+        return CGRect(x: c.x + e.minX * u, y: c.y + e.minY * u, width: e.width * u, height: e.height * u)
+    }
+
+    private func move(_ block: GamepadBlock, to point: CGPoint) {
+        set(block, center: point, scale: layout[block]?.scale ?? 1)
+    }
+
+    private func set(_ block: GamepadBlock, center: CGPoint, scale: CGFloat) {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let p = block.clamp(center, unit: pictureScale * scale, in: bounds)
+        layout[block] = .init(x: p.x / bounds.width, y: p.y / bounds.height, scale: scale)
+        layoutBlock(block)
+    }
+
+    private func toggleResizing(_ block: GamepadBlock) {
+        TouchGamepad.haptic.impactOccurred()
+        guard resizing != block else { return endResizing() }
+        resizeHandle.finish()
+        resizing = block
+        resizeHandle.isHidden = false
+        placeResizeHandle()
+        hideResizeLater()
+    }
+
+    // Стрелка — у верхнего угла блока, с той стороны, где до края экрана дальше; пока её тянут, сторона не меняется.
+    private func placeResizeHandle() {
+        guard let block = resizing else { return }
+        let box = frame(of: block), half = ResizeHandle.size / 2
+        if !resizeHandle.isDragging { resizeHandle.left = box.midX > bounds.midX }
+        let x = resizeHandle.left ? box.minX - 14 : box.maxX + 14
+        resizeHandle.center = CGPoint(x: min(max(x, half), bounds.width - half),
+                                      y: min(max(box.minY, half), bounds.height - half))
+    }
+
+    // Противоположный угол блока стоит на месте, пока есть куда расти; дальше блок отодвигается от края.
+    private func resize(by shift: CGVector) {
+        guard let block = resizing, let start = resizeStart else { return }
+        let left = resizeHandle.left, e = block.extent
+        let scale = block.scale(corner: CGPoint(x: start.corner.x + shift.dx, y: start.corner.y + shift.dy),
+                                fixed: start.fixed, left: left, s: pictureScale)
+        let unit = pictureScale * scale
+        set(block, center: CGPoint(x: start.fixed.x - (left ? e.maxX : e.minX) * unit, y: start.fixed.y - e.maxY * unit),
+            scale: scale)
+    }
+
+    private func hideResizeLater() {
+        hideResize?.cancel()
+        guard resizing != nil else { return }
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.endResizing() } }
+        hideResize = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.resizeSeconds, execute: work)
+    }
+
+    private func endResizing() {
+        guard resizing != nil else { return }
+        resizeHandle.finish()
+        hideResize?.cancel()
+        resizing = nil
+        resizeHandle.isHidden = true
+    }
+
+    private func saveLayout() {
+        do { try layout.save() } catch {
+            TouchGamepad.log("раскладка геймпада не сохранена: \(error.localizedDescription)")
+        }
     }
 
     // Радиус скругления экрана (закрытое свойство UIScreen); у iPhone 17 Pro Max около 62 точек.
@@ -529,6 +674,7 @@ private final class GamepadView: UIView {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard shape != .folded else { return }  // касания заставки «раскройте» доходят сюда — игре их не отдаём
+        endResizing()
         for touch in touches {
             let p = touch.location(in: self)
             guard gameRect.contains(p) else { continue }
@@ -719,8 +865,8 @@ private final class PadButton: UIView {
         image.frame = bounds
         switch shape {
         case .round: layer.cornerRadius = bounds.height / 2
-        case .bumper: layer.cornerRadius = 6
-        case .key: layer.cornerRadius = 10
+        case .bumper: layer.cornerRadius = min(6, bounds.height / 3)
+        case .key: layer.cornerRadius = min(10, bounds.height / 4)  // на Duo кнопки бывают вдвое меньше
         case .corner(let left):
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -746,7 +892,8 @@ private final class PadButton: UIView {
                                       : CGRect(x: -1000, y: 0, width: 1000 + w - r, height: 1000), transform: nil)
         let below = CGPath(rect: CGRect(x: -1000, y: r, width: 2000, height: 1000), transform: nil)
         let area = screen.union(inner).union(below)
-        let box = CGPath(roundedRect: bounds, cornerWidth: 8, cornerHeight: 8, transform: nil)
+        let round = min(8, h / 4)
+        let box = CGPath(roundedRect: bounds, cornerWidth: round, cornerHeight: round, transform: nil)
         return box.intersection(area)
     }
 

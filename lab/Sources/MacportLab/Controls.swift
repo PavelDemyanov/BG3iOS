@@ -22,7 +22,13 @@ enum Controls {
     // Подключённые контроллеры, кроме нашего экранного; gone — тот, что как раз отключается (уведомление об
     // отключении может прийти, пока он ещё в списке).
     static func connected(except gone: GCController? = nil) -> [GCController] {
-        GCController.controllers().filter { $0 !== TouchGamepad.controller && $0 !== gone && $0.extendedGamepad != nil }
+        let pads = GCController.controllers()
+            .filter { $0 !== TouchGamepad.controller && $0 !== gone && $0.extendedGamepad != nil }
+        #if targetEnvironment(simulator)
+        return pads.filter { name($0) != "Gamepad" }  // виртуальный контроллер самого симулятора: прятал бы кнопки
+        #else
+        return pads
+        #endif
     }
 
     // «DualSense Wireless Controller», иначе — категория («DualSense», «Xbox One»).

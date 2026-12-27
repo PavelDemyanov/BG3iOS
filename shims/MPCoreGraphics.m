@@ -28,22 +28,27 @@ static void mp_log(const char *what) { fprintf(stderr, "MPCoreGraphics: %s\n", w
 @implementation MPEvent
 @end
 
-// Режимы экрана — ступени родного разрешения с тем же соотношением сторон: из них игра строит список
-// «Разрешение». Родное — размер окна игры в пикселях: его сообщает NSScreen из MPAppKit (безопасная область,
-// по краям чёрные поля). Режим с другими пропорциями игра растянула бы на окно — картинка сжималась.
+// Режимы экрана — ступени родного разрешения: из них игра строит список «Разрешение». Родное — размер окна игры в
+// пикселях: его сообщает NSScreen из MPAppKit (безопасная область, по краям чёрные поля). Режим с другими пропорциями
+// игра растянула бы на окно — картинка сжималась.
+// Меню игры группирует режимы по соотношению сторон, сокращённому до несократимой дроби (ecl::VideoOptionsManager::
+// InitOptions), и показывает разрешения только выбранного соотношения. Поэтому оно у всех ступеней должно совпадать
+// точно, а не до пикселя: все они — кратные одной плитки, 1/24 окна с отбрасыванием дробной части. У 17 Pro Max окно
+// 2496×1320 делится нацело (плитка 104×55), у iPhone Duo 2854×2008 — нет: плитка 118×83, старшая ступень 2832×1992,
+// растяжение до окна — доли процента. Те же ступени считает BG3Graphics.swift — менять вместе.
 // Считается при каждом запросе: поля становятся известны не сразу.
 static NSArray<MPDisplayMode *> *mp_modes(void)
 {
     UIScreen *screen = UIScreen.mainScreen;
     id appScreen = [NSClassFromString(@"NSScreen") valueForKey:@"mainScreen"];
     CGRect frame = appScreen ? [[appScreen valueForKey:@"frame"] CGRectValue] : screen.bounds;
-    double width = MAX(frame.size.width, frame.size.height) * screen.scale;
-    double height = MIN(frame.size.width, frame.size.height) * screen.scale;
+    size_t tileWidth = (size_t)round(MAX(frame.size.width, frame.size.height) * screen.scale) / 24;
+    size_t tileHeight = (size_t)round(MIN(frame.size.width, frame.size.height) * screen.scale) / 24;
     NSMutableArray *list = [NSMutableArray array];
-    for (NSNumber *scale in @[ @1.0, @(5.0 / 6), @0.75, @(2.0 / 3), @(7.0 / 12), @0.5, @(5.0 / 12) ]) {
+    for (NSNumber *step in @[ @24, @20, @18, @16, @14, @12, @10 ]) {
         MPDisplayMode *mode = [MPDisplayMode new];
-        mode.width = (size_t)round(width * scale.doubleValue / 2) * 2;
-        mode.height = (size_t)round(height * scale.doubleValue / 2) * 2;
+        mode.width = tileWidth * step.unsignedIntegerValue;
+        mode.height = tileHeight * step.unsignedIntegerValue;
         mode.rate = screen.maximumFramesPerSecond ?: 60;
         [list addObject:mode];
     }

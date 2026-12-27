@@ -68,21 +68,71 @@ enum BG3Graphics {
         return result
     }
 
-    // Разрешение — ступень из списка режимов MPCoreGraphics: окно игры в пикселях, округлённое до чётного. Окно —
-    // как в MPAppKit: на длинном экране сцена без левого и правого отступов безопасной области, ступень 7/12
-    // (17 Pro Max — 1456×770, 17 Pro — 1312×704); на раскрытом iPhone Duo — вся сцена, ступень 1/2 (1426×1004:
-    // экран больше, а видеокарта A20 Pro ненамного сильнее — пикселей на треть больше, чем у 17 Pro Max; проверить
-    // на устройстве). Размер не из списка игра не примет и вернёт родной.
-    static func resolution() -> (width: Int, height: Int) {
+    // Ступени разрешения — те же, что отдаёт игре MPCoreGraphics (mp_modes; менять вместе): кратные 1/24 окна игры в
+    // пикселях. Окно — как в MPAppKit: на длинном экране сцена без левого и правого отступов безопасной области, на
+    // раскрытом iPhone Duo — вся сцена. nil — отступы ещё неизвестны.
+    static let steps = [24, 20, 18, 16, 14, 12, 10]
+
+    static func tile() -> (width: Int, height: Int, isDuo: Bool)? {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         let bounds = scene?.coordinateSpace.bounds ?? UIScreen.main.bounds
         let scale = scene?.screen.scale ?? UIScreen.main.scale
-        let long = max(bounds.width, bounds.height), short = min(bounds.width, bounds.height)
-        func step(_ v: CGFloat, _ k: CGFloat) -> Int { Int((v * k / 2).rounded()) * 2 }
-        if TouchGamepad.shape(of: bounds.size) != .bars { return (step(long * scale, 1 / 2), step(short * scale, 1 / 2)) }
-        let insets = scene?.windows.map(\.safeAreaInsets).first { $0.left > 0 || $0.right > 0 } ?? .zero
-        let width = (long - insets.left - insets.right) * scale, height = (short - insets.top) * scale
-        return (step(width, 7 / 12), step(height, 7 / 12))
+        var long = max(bounds.width, bounds.height), short = min(bounds.width, bounds.height)
+        let isDuo = TouchGamepad.shape(of: bounds.size) != .bars
+        if !isDuo {
+            guard let insets = scene?.windows.map(\.safeAreaInsets).first(where: { $0.left > 0 || $0.right > 0 })
+            else { return nil }
+            long -= insets.left + insets.right
+            short -= insets.top
+        }
+        return (Int((long * scale).rounded()) / 24, Int((short * scale).rounded()) / 24, isDuo)
+    }
+
+    // Оптимальное разрешение: 7/12 окна (17 Pro Max — 1456×770), на iPhone Duo — 1/2 (1416×996): экран больше, а
+    // видеокарта A20 Pro ненамного сильнее. Размер не из списка игра не примет и вернёт родной.
+    static func resolution() -> (width: Int, height: Int) {
+        guard let tile = tile() else {
+            let size = UIScreen.main.nativeBounds.size
+            return (Int(max(size.width, size.height)) / 24 * 14, Int(min(size.width, size.height)) / 24 * 14)
+        }
+        let step = tile.isDuo ? 12 : 14
+        return (tile.width * step, tile.height * step)
+    }
+
+    // Разрешение в файле — не из нынешнего списка: настройки переехали с другого iPhone или их писала старая версия.
+    // Игра в таком случае молча берёт самое большое, и на iPhone Duo это 15–20 кадров/с. Ставим оптимальное; остальные
+    // настройки не трогаем. Выбранное игроком в меню всегда из списка, его это не касается.
+    static func fixResolution() {
+        let bounds = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.coordinateSpace.bounds
+        // Сложенный Duo (сложили, пока шла синхронизация сейвов): размер внешнего экрана для игры не годится.
+        guard let bounds, TouchGamepad.shape(of: bounds.size) != .folded else { return }
+        guard let tile = tile(), let xml = try? String(contentsOf: file, encoding: .utf8),
+              let fixed = withResolution(xml, tile: (tile.width, tile.height), optimal: resolution())
+        else { return }
+        try? Data(fixed.utf8).write(to: file, options: .atomic)
+    }
+
+    // nil — менять нечего: разрешение из списка или записей ширины и высоты нет.
+    static func withResolution(_ xml: String, tile: (width: Int, height: Int),
+                               optimal: (width: Int, height: Int)) -> String? {
+        func value(_ key: String, in text: String) -> Range<String.Index>? {
+            guard let name = text.range(of: "value=\"\(key)\"/>"),
+                  let end = text.range(of: "</node>", range: name.upperBound..<text.endIndex),
+                  let entry = text.range(of: "id=\"Value\" type=\"int32\" value=\"",
+                                         range: name.upperBound..<end.lowerBound),
+                  let quote = text[entry.upperBound..<end.lowerBound].firstIndex(of: "\"")
+            else { return nil }
+            return entry.upperBound..<quote
+        }
+        guard let w = value("ScreenWidth", in: xml), let h = value("ScreenHeight", in: xml),
+              let width = Int(xml[w]), let height = Int(xml[h]),
+              !steps.contains(where: { width == tile.width * $0 && height == tile.height * $0 })
+        else { return nil }
+        var result = xml
+        result.replaceSubrange(w, with: String(optimal.width))
+        guard let h = value("ScreenHeight", in: result) else { return nil }
+        result.replaceSubrange(h, with: String(optimal.height))
+        return result
     }
 
     static func settings() -> String {

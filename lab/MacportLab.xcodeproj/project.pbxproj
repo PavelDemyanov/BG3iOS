@@ -19,6 +19,7 @@
 		6534499F249B5182681AF9FA /* SignTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41BEC7347D997585E4609D45 /* SignTest.swift */; };
 		78286FA1C9CA10B7AE04C06C /* BG3Cloud.swift in Sources */ = {isa = PBXBuildFile; fileRef = 206B077BAE4A243A73E16C7E /* BG3Cloud.swift */; };
 		A412E6ECBD190D65D82B424C /* GameFiles in Resources */ = {isa = PBXBuildFile; fileRef = 403436844D836935D0F93D77 /* GameFiles */; };
+		A418F2A66E417CD522DBBD07 /* GamepadLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = F69E584EA11F32A8AB1624EE /* GamepadLayout.swift */; };
 		ADC7C44C9888A10BA3865CF7 /* PrepareRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFA60D0A66D2D77B867C3B8F /* PrepareRun.swift */; };
 		B197559B01464A73BEA1D250 /* MacApps in Resources */ = {isa = PBXBuildFile; fileRef = F7A90AD974274D8250B000B7 /* MacApps */; };
 		C12BCE1E8F82C23885AA165E /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43D4096DAE973B31E2EB7B5A /* HomeView.swift */; };
@@ -55,6 +56,7 @@
 		CFA60D0A66D2D77B867C3B8F /* PrepareRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrepareRun.swift; sourceTree = "<group>"; };
 		E52F0A8693E1E7ADD4862E08 /* shims */ = {isa = PBXFileReference; lastKnownFileType = folder; name = shims; path = ../build/shims; sourceTree = SOURCE_ROOT; };
 		E9ACB28C528F22DFCFD6E5D9 /* ContentKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ContentKit; path = ../vendor/playport/ContentKit; sourceTree = SOURCE_ROOT; };
+		F69E584EA11F32A8AB1624EE /* GamepadLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GamepadLayout.swift; sourceTree = "<group>"; };
 		F7A90AD974274D8250B000B7 /* MacApps */ = {isa = PBXFileReference; lastKnownFileType = folder; path = MacApps; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
@@ -84,6 +86,7 @@
 				49FC4ADD64D690A0897C71C9 /* CertificateStore.swift */,
 				6C2471C81A45FFF8D5D94CF1 /* Controls.swift */,
 				04788333754105229892BF2A /* FPSOverlay.swift */,
+				F69E584EA11F32A8AB1624EE /* GamepadLayout.swift */,
 				43D4096DAE973B31E2EB7B5A /* HomeView.swift */,
 				27E2E7090015162B343FBAE0 /* Info.plist */,
 				C6059C39863B3164904FFF41 /* LaunchReport.swift */,
@@ -242,6 +245,7 @@
 				27E37C9B859D3201768BED0F /* CertificateStore.swift in Sources */,
 				38AF4E2E51544D53F71A2500 /* Controls.swift in Sources */,
 				DB6E3AE4A4E50A113CAE0214 /* FPSOverlay.swift in Sources */,
+				A418F2A66E417CD522DBBD07 /* GamepadLayout.swift in Sources */,
 				C12BCE1E8F82C23885AA165E /* HomeView.swift in Sources */,
 				16ED1E1757BB4D14CEEE98CD /* LaunchReport.swift in Sources */,
 				577D09660BAAB37AE0B701A5 /* MacRunner.swift in Sources */,

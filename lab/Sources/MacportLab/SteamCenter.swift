@@ -140,7 +140,15 @@ final class SteamCenter: ObservableObject {
     // BG3Language перед запуском. Депо всегда английское: смена языка не должна менять установку (её депо).
     var language: String { "english" }
     var installer: TitleInstaller { TitleInstaller(layout: layout, session: nil, log: log) }
-    var receipt: InstallReceipt? { installer.loadReceipt(Self.bg3) }
+    // Квитанция без папки игры — игры нет. Так бывает после переноса данных на новый iPhone: квитанция (Application
+    // Support) переезжает, а игра исключена из резервной копии, и без этой проверки приложение считало её
+    // установленной и не предлагало скачать. Саму квитанцию не трогаем: новая установка её перепишет.
+    var receipt: InstallReceipt? {
+        guard let r = installer.loadReceipt(Self.bg3),
+              FileManager.default.fileExists(atPath: layout.gamesRoot.appendingPathComponent(r.installDir).path)
+        else { return nil }
+        return r
+    }
     var gameFolder: URL? { receipt.map { layout.gamesRoot.appendingPathComponent($0.installDir, isDirectory: true) } }
     var preparedMarker: URL? { gameFolder?.appendingPathComponent(".macport-prepared") }
     // Содержимое метки: сборка игры из Steam и отпечаток заменителей в бандле. Подготовка кладёт заменители в игру

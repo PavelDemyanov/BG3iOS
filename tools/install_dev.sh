@@ -10,8 +10,11 @@ ID=${IDENTITY:-"Apple Development: redpax@mail.ru (JBE9G67DN9)"}
 sh "$ROOT/shims/build.sh"
 cd "$ROOT/lab"
 xcodegen generate >/dev/null
-xcodebuild -project MacportLab.xcodeproj -scheme MacportLab -configuration Release -destination 'generic/platform=iOS' \
-    -derivedDataPath "$ROOT/build/lab-dev" -allowProvisioningUpdates -quiet build
+# Сборка — под сам телефон: новый Xcode тогда сам вносит в учётную запись разработчика и в профиль подписи
+# (без этого iOS не даёт установить приложение). Если в Xcode не выполнен вход («No Accounts»), нужен ключ App Store
+# Connect: XCODE_AUTH="-authenticationKeyPath ФАЙЛ.p8 -authenticationKeyID … -authenticationKeyIssuerID …".
+xcodebuild -project MacportLab.xcodeproj -scheme MacportLab -configuration Release -destination "id=$UDID" \
+    -derivedDataPath "$ROOT/build/lab-dev" -allowProvisioningUpdates -allowProvisioningDeviceRegistration ${XCODE_AUTH:-} -quiet build
 APP="$ROOT/build/lab-dev/Build/Products/Release-iphoneos/MacportLab.app"
 XCENT="$ROOT/build/lab-dev/Build/Intermediates.noindex/MacportLab.build/Release-iphoneos/MacportLab.build/MacportLab.app.xcent"
 /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 'BG3iOS Dev'" "$APP/Info.plist"
