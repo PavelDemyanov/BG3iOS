@@ -14,6 +14,7 @@ import UniformTypeIdentifiers
 struct HomeView: View {
     @ObservedObject var steam = SteamCenter.shared
     let openLab: (() -> Void)?
+    let isDuo: Bool  // iPhone Duo: экранные кнопки поверх картинки, их можно двигать и менять размер
     let play: (URL, Bool) -> Void
 
     @AppStorage(DisclaimerView.acceptedKey) private var disclaimerAccepted = false
@@ -262,16 +263,11 @@ struct HomeView: View {
                 primaryButton("Prepare for iPhone", systemImage: "hammer") { steam.prepare() }
             case .ready:
                 VStack(alignment: .leading, spacing: 8) {
-                    // Две кнопки рядом, одной ширины. У каждой свой стиль кнопки — тогда в List нажатие строки не
-                    // срабатывает за обе сразу.
-                    HStack(spacing: 12) {
-                        primaryButton("Play", systemImage: "play.fill") { if let app = steam.appURL { play(app, false) } }
-                        Button { if let app = steam.appURL { play(app, true) } } label: {
-                            Label("Play with FPS Counter", systemImage: "speedometer").font(.headline)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
+                    // Две кнопки рядом, а на внешнем экране iPhone Duo, где длинная надпись не помещается, — друг под
+                    // другом.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) { playButtons(oneLine: true) }
+                        VStack(spacing: 12) { playButtons(oneLine: false) }
                     }
                     Text("Hold three fingers on the screen for about a second to show or hide the FPS counter.")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -287,6 +283,7 @@ struct HomeView: View {
                     }
                     .onChange(of: controls) { _, mode in Controls.mode = mode }
                     Text(controlsNote).font(.footnote).foregroundStyle(.secondary)
+                    if isDuo, controls == .touch { layoutHints }
                 }
                 Button("Prepare Again") { steam.prepare() }.font(.footnote)
             }
@@ -350,6 +347,25 @@ struct HomeView: View {
         }
     }
 
+    // Одной ширины: «Play» — не уже второй. У каждой свой стиль кнопки — тогда в List нажатие строки не срабатывает за
+    // обе сразу. oneLine — надпись не сжимается и не переносится: по ней ViewThatFits и видит, что рядом не помещается.
+    @ViewBuilder private func playButtons(oneLine: Bool) -> some View {
+        let withCounter = Label { Text("Play with FPS Counter").fixedSize(horizontal: oneLine, vertical: false) }
+            icon: { Image(systemName: "speedometer") }.font(.headline)
+        Button { if let app = steam.appURL { play(app, false) } } label: {
+            ZStack {
+                withCounter.hidden()
+                Label("Play", systemImage: "play.fill").font(.headline)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+        Button { if let app = steam.appURL { play(app, true) } } label: { withCounter.frame(maxWidth: .infinity) }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+    }
+
     private func primaryButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: systemImage).font(.headline).frame(maxWidth: .infinity)
@@ -366,9 +382,37 @@ struct HomeView: View {
         return String(format: "%.0f GB", Double(free) / 1e9)
     }
 
+    // iPhone Duo: как подвинуть экранные кнопки и сменить их размер (GamepadLayout) — в игре об этом говорят только
+    // точки посреди блоков.
+    private var layoutHints: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Make the buttons fit your hands").font(.footnote.weight(.semibold))
+            hint("hand.draw", "**Move:** each group of buttons has a dot. Drag the dot to move the group.")
+            hint("arrow.up.left.and.arrow.down.right",
+                 "**Resize:** touch and hold the dot between the arrows or between A, B, X and Y. Then drag the "
+                 + "arrow that appears, or tap the size button next to it.")
+            Text("BG3iOS remembers the layout.").font(.footnote).foregroundStyle(.secondary)
+        }
+        .padding(.top, 4)
+    }
+
+    private func hint(_ symbol: String, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: symbol).frame(width: 20)
+            Text(LocalizedStringKey(text))
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+    }
+
     private var controlsNote: String {
         let names = controllers.joined(separator: ", ")
         switch (controls, controllers.isEmpty) {
+        // На iPhone Duo кнопки поверх картинки, и с контроллером они прячутся (TouchGamepad.updateButtons).
+        case (.touch, true) where isDuo:
+            return "On-screen buttons over the picture; sticks appear under your fingers."
+        case (.touch, false) where isDuo:
+            return "\(names) connected. The on-screen buttons appear only if it disconnects."
         case (.touch, true):
             return "On-screen buttons in the black bars; sticks appear under your fingers."
         case (.touch, false):

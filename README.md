@@ -45,9 +45,10 @@ right corner shows the game's frame rate.*
   semi-transparent: the D-pad and the A/B/X/Y buttons in the lower corners with the triggers and bumpers above them, and
   View, Menu and the keyboard at the top center. Drag the dot in the middle of the D-pad, in the middle of A/B/X/Y or
   next to the keyboard button to move that group of buttons anywhere on the screen. Hold the dot of the left or right
-  group and a diagonal arrow appears beside it: drag the arrow to resize the group from 50% to 200%. BG3iOS remembers
-  the layout. When any controller is connected, the buttons hide, whatever you chose in Controls. Folded, BG3iOS asks
-  you to unfold the phone. Rotating the unfolded phone doesn't rotate the game.
+  group and two controls appear beside it: drag the diagonal arrow to resize the group from 50% to 200%, or tap the
+  button showing the current size to switch between 1×, 1.5×, 0.75× and 0.85×. BG3iOS remembers the layout. When any
+  controller is connected, the buttons hide, whatever you chose in Controls. Folded, BG3iOS asks you to unfold the
+  phone. The BG3iOS menu fills the screen however you hold the phone; the game is landscape only.
 - **Show or hide the FPS counter**: start with **Play with FPS Counter**, or hold three fingers on the screen for about
   a second during play.
 - **Steam Cloud saves**: saves sync when BG3iOS opens and before you play, so you can continue on your PC or Mac. Copies

@@ -21,6 +21,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private var launching = false  // игра запускается или уже идёт (Play нажат)
+    private var gameStarting = false  // дальше экран — игры (или её проверки): только горизонтально
+    private var menuRotation: MenuRotation?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene else { return }
@@ -41,7 +43,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         #endif
         // --mac <имя>: сразу Mac-программа (так запускает tools/run_on_phone.sh).
         if developer, let index = arguments.firstIndex(of: "--mac"), index + 1 < arguments.count {
-            start(.mac(arguments[index + 1], fps: arguments.contains("--fps")))
+            launch(.mac(arguments[index + 1], fps: arguments.contains("--fps")))
         } else if developer, arguments.contains("--sign-test") {
             // Подпись Mach-O на телефоне (SignTest.swift): итог — на экране и в Documents/sign-test/log.txt.
             let text = UITextView()
@@ -71,38 +73,33 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             Task { @MainActor in await SteamCenter.shared.listCloudToLog() }
         } else if developer, arguments.contains("--gamepad-preview") {
             // Раскладка экранного геймпада без игры (проверка в симуляторе): серый экран, кнопки и красный контур
-            // Dynamic Island — симулятор его на снимках не рисует; -MacportPreviewImage ПУТЬ — кадр игры под кнопками.
+            // Dynamic Island — симулятор его на снимках не рисует; -MacportPreviewImage ПУТЬ — кадр игры под кнопками,
+            // --fps — и строка статистики.
+            gameStarting = true
             let controller = IslandOutlineController()
             controller.view.backgroundColor = UIColor(white: 0.17, alpha: 1)
             window?.rootViewController = controller
             TouchGamepad.start(scene: scene) { print($0) }
+            if arguments.contains("--fps") { FPSOverlay.shared.start(visible: true, gestureOnGameWindow: false) }
         } else {
             // Главный экран: Steam, сертификат, BG3 (HomeView); прежний список — «Для разработки».
             let navigation = UINavigationController()
             let openLab: (() -> Void)? = developer ? { [weak self, weak navigation] in
-                navigation?.pushViewController(PickerController { self?.start($0) }, animated: true)
+                navigation?.pushViewController(PickerController { self?.launch($0) }, animated: true)
             } : nil
-            let home = UIHostingController(rootView: HomeView(openLab: openLab, play: { [weak self] app, fps in
+            let home = UIHostingController(rootView: HomeView(openLab: openLab, isDuo: TouchGamepad.isDuo(scene.screen),
+                                                         play: { [weak self] app, fps in
                 // Ещё раз у самого запуска: без лицензии Steam игра не стартует.
                 guard SteamCenter.shared.canPlay else { return }
-                // Сложенный iPhone Duo: разрешение игры считается по окну, а играем на внутреннем экране.
-                if let scene = self?.window?.windowScene,
-                   TouchGamepad.shape(of: scene.coordinateSpace.bounds.size) == .folded {
-                    let alert = UIAlertController(title: "Unfold your iPhone",
-                                                  message: "Baldur's Gate 3 plays on the inner display.",
-                                                  preferredStyle: .alert)
-                    alert.addAction(UIAlertAction(title: "OK", style: .default))
-                    self?.window?.rootViewController?.present(alert, animated: true)
-                    return
-                }
                 // Одна игра на процесс. До запуска идёт синхронизация Steam Cloud (до 45 с), кнопки Play всё это время
                 // нажимаются; второе нажатие запускало игру повторно — второй main повисал внутри первого, и вместо
                 // игры оставался чёрный экран с именем приложения.
-                guard let self, !self.launching else { return }
+                guard let self, !self.launching, !self.askToUnfold() else { return }
                 self.launching = true
                 Task { @MainActor in
                     await SteamCenter.shared.beforePlay()
-                    guard await SteamCenter.shared.prepareIfStale() else {
+                    // Сложить телефон могли и за это время.
+                    guard await SteamCenter.shared.prepareIfStale(), !self.askToUnfold() else {
                         self.launching = false
                         return
                     }
@@ -110,7 +107,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                     BG3Graphics.enableFrameCapOnce()
                     BG3Graphics.fixResolution()
                     BG3Language.apply(to: app)
-                    self.start(.game(app, fps: fps))
+                    self.launch(.game(app, fps: fps))
                 }
             }))
             navigation.viewControllers = [home]
@@ -118,7 +115,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             window?.rootViewController = navigation
             // Прошлый запуск игры оборвался до первого кадра — отчёт с его журналом (LaunchReport).
             DispatchQueue.main.async { LaunchReport.checkPreviousLaunch() }
+            menuRotation = MenuRotation(scene: scene)
         }
+    }
+
+    // Какие положения разрешены — для всех окон сразу, вместо списка из Info.plist. Меню на iPhone Duo — любые
+    // (поворачивает его MenuRotation), игра и меню на обычном iPhone — как в Info.plist, одно: остров камеры слева, под
+    // него разложен экранный геймпад. Метод есть с iOS 27 (Duo старше 27.1 не бывает), на iOS 26 — список Info.plist.
+    @available(iOS 27.0, *)
+    func supportedInterfaceOrientations(for windowScene: UIWindowScene) -> UIInterfaceOrientationMask {
+        !gameStarting && TouchGamepad.isDuo(windowScene.screen) ? .allButUpsideDown : .landscapeRight
     }
 
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
@@ -135,7 +141,33 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             .forEach { $0.tableView.reloadData() }
     }
 
-    func start(_ item: PickerController.Item) {
+    // Сложенный iPhone Duo: окно и разрешение игры считаются по экрану на старте, а играем на внутреннем.
+    private func askToUnfold() -> Bool {
+        guard let scene = window?.windowScene,
+              TouchGamepad.shape(of: scene.effectiveGeometry.coordinateSpace.bounds.size) == .folded else { return false }
+        let alert = UIAlertController(title: "Unfold your iPhone", message: "Baldur's Gate 3 plays on the inner display.",
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        window?.rootViewController?.present(alert, animated: true)
+        return true
+    }
+
+    // Запуск — из горизонтального положения: размер окна игры и список разрешений считаются по сцене один раз, на
+    // старте. Меню на iPhone Duo бывает вертикальным — сначала поворачиваем и ждём, пока iOS повернёт сцену.
+    private func launch(_ item: PickerController.Item) {
+        gameStarting = true
+        menuRotation?.stop()
+        guard let scene = window?.windowScene, !scene.isLandscape else { return start(item) }
+        window?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+        Task { @MainActor in
+            for _ in 0..<60 where !scene.isLandscape { try? await Task.sleep(for: .milliseconds(50)) }
+            try? await Task.sleep(for: .milliseconds(400))  // анимация поворота: дальше главный поток занят игрой
+            self.start(item)
+        }
+    }
+
+    private func start(_ item: PickerController.Item) {
         let text = UITextView()
         text.isEditable = false
         text.font = .monospacedSystemFont(ofSize: 11, weight: .regular)

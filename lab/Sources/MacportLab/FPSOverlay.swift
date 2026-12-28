@@ -33,12 +33,7 @@ final class FPSOverlay: NSObject {
         label.text = "— FPS"
         label.textColor = .white
         label.translatesAutoresizingMaskIntoConstraints = false
-        controller.view.addSubview(label)
-        let guide = controller.view.safeAreaLayoutGuide
-        NSLayoutConstraint.activate([
-            label.topAnchor.constraint(equalTo: guide.topAnchor, constant: 6),
-            label.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -6),
-        ])
+        controller.show(label)
         // Окно над окном игры и экранным геймпадом, без касаний: они уходят в игру.
         let overlay = UIWindow(windowScene: scene)
         overlay.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue + 100)
@@ -121,6 +116,30 @@ final class FPSOverlay: NSObject {
 
 // Как у окна игры: без полоски «домой», жесты у краёв — со второго свайпа, без строки состояния.
 private final class OverlayController: UIViewController {
+    private var right: NSLayoutConstraint?
+
+    // Плашка — в правом верхнем углу безопасной области, но не под скруглением экрана (viewDidLayoutSubviews).
+    func show(_ label: UIView) {
+        view.addSubview(label)
+        let right = label.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+        NSLayoutConstraint.activate([label.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor,
+                                                                constant: Self.margin), right])
+        self.right = right
+    }
+
+    private static let margin: CGFloat = 6
+
+    // На длинном iPhone угол экрана и так за безопасной областью. На iPhone Duo её справа нет, и скругление срезало
+    // конец строки: сдвигаем плашку влево настолько, чтобы её верхний угол был внутри дуги (радиус r, верх плашки
+    // ниже края экрана на top: до дуги по горизонтали r − √(r² − (r − top)²)).
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let r = TouchGamepad.cornerRadius(of: view.window?.windowScene?.screen)
+        let above = max(0, r - view.safeAreaInsets.top - Self.margin)
+        let arc = r - (r * r - above * above).squareRoot()
+        right?.constant = -(max(view.safeAreaInsets.right, arc) + Self.margin)
+    }
+
     override var prefersHomeIndicatorAutoHidden: Bool { true }
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
     override var prefersStatusBarHidden: Bool { true }

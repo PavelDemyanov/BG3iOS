@@ -49,6 +49,17 @@ enum TouchGamepad {
         return short < 560 ? .folded : .overPicture
     }
 
+    // iPhone Duo — раскрытый или сложенный: оба его экрана почти квадратные.
+    static func isDuo(_ screen: UIScreen) -> Bool { shape(of: screen.bounds.size) != .bars }
+
+    // Радиус скругления экрана (закрытое свойство UIScreen); у iPhone 17 Pro Max около 62 точек.
+    static func cornerRadius(of screen: UIScreen?) -> CGFloat {
+        let key = "_displayCornerRadius"
+        guard let screen, screen.responds(to: NSSelectorFromString(key)),
+              let radius = screen.value(forKey: key) as? CGFloat, radius > 0 else { return 55 }
+        return radius
+    }
+
     // Игра ищет контроллеры, когда её окно уже на экране: подключаем, когда ключевым станет окно игры
     // (уровень выше окна хоста).
     static func startWhenGameWindowIsKey(host: UIWindow?, log: @escaping (String) -> Void) {
@@ -325,10 +336,15 @@ private final class GamepadView: UIView {
     private var layout = GamepadLayout.load()
     private let grips = Dictionary(uniqueKeysWithValues: GamepadBlock.allCases.map { ($0, GripDot()) })
     private let resizeHandle = ResizeHandle()
-    private var resizing: GamepadBlock?  // у какого блока стрелка размера
+    private let scaleButton = ScaleButton()  // рядом со стрелкой: готовые размеры по кругу
+    private var resizing: GamepadBlock?  // у какого блока стрелка и кнопка размера
     private var resizeStart: (corner: CGPoint, fixed: CGPoint)?  // углы блока, когда стрелку взяли
     private var hideResize: DispatchWorkItem?
-    private static let resizeSeconds = 5.0  // стрелку не трогают — прячется
+    private static let resizeSeconds = 5.0  // стрелку и кнопку не трогают — прячутся
+    private var cycleFixed: CGPoint?  // неподвижный угол блока, пока размер переключают кнопкой
+    private var followBlock: DispatchWorkItem?  // есть — стрелка и кнопка пока стоят на месте, под пальцем
+    private static let followSeconds = 1.0
+    private var arrowLag = CGVector.zero  // стрелку взяли раньше, чем она догнала блок: на столько она от него отстоит
     var shape = TouchGamepad.Shape.bars  // форма окна (TouchGamepad.shape), обновляется при раскладке
     // Сложенный Duo: чёрный экран с просьбой раскрыть, касания до игры не доходят.
     private let foldedCover: UILabel = {
@@ -457,7 +473,7 @@ private final class GamepadView: UIView {
         mouseRect = CGRect(x: gameRect.minX + Self.mouseInset, y: 0, width: gameRect.width - 2 * Self.mouseInset,
                            height: h / 3)
         let lx = left / 2, rx = w - right / 2
-        let screenRadius = Self.displayCornerRadius(window?.windowScene?.screen)
+        let screenRadius = TouchGamepad.cornerRadius(of: window?.windowScene?.screen)
         let edge: CGFloat = 4  // зазор от края экрана у угловых курков
         let face = 46 * s, small = 30 * s, key = 44 * s, keyHeight = 40 * s, gap = 5 * s
         let xCenter = h - 114 * s, yCenter = h - 58 * s
@@ -552,7 +568,7 @@ private final class GamepadView: UIView {
             view.alpha = 0.8
         }
         grips[block]?.place(at: c, unit: u)
-        if resizing == block { placeResizeHandle() }
+        if resizing == block { placeResizeControls() }
     }
 
     // MARK: Перетаскивание и размер блоков (iPhone Duo)
@@ -572,17 +588,27 @@ private final class GamepadView: UIView {
         resizeHandle.onStart = { [weak self] in
             guard let self, let block = resizing else { return }
             hideResize?.cancel()
-            let box = frame(of: block), left = resizeHandle.left
-            resizeStart = (CGPoint(x: left ? box.minX : box.maxX, y: box.minY),
-                           CGPoint(x: left ? box.maxX : box.minX, y: box.maxY))
+            // Стрелка остаётся под пальцем, даже если ещё не догнала блок.
+            let held = resizeHandle.center
+            endCycle()
+            placeResizeControls()
+            arrowLag = CGVector(dx: held.x - resizeHandle.center.x, dy: held.y - resizeHandle.center.y)
+            placeResizeControls()
+            let box = frame(of: block)
+            resizeStart = (CGPoint(x: resizeHandle.left ? box.minX : box.maxX, y: box.minY), fixedCorner(of: box))
         }
         resizeHandle.onDrag = { [weak self] shift in self?.resize(by: shift) }
         resizeHandle.onEnd = { [weak self] in
             self?.resizeStart = nil
+            self?.arrowLag = .zero
+            self?.catchUpWithBlock()
             self?.saveLayout()
             self?.hideResizeLater()
         }
         addSubview(resizeHandle)
+        scaleButton.isHidden = true
+        scaleButton.onPress = { [weak self] in self?.nextScale() }
+        addSubview(scaleButton)
     }
 
     // Точки видны только вместе с кнопками поверх картинки.
@@ -601,7 +627,11 @@ private final class GamepadView: UIView {
     }
 
     private func move(_ block: GamepadBlock, to point: CGPoint) {
+        if resizing == block { endCycle() }
         set(block, center: point, scale: layout[block]?.scale ?? 1)
+        guard resizing == block, !resizeHandle.isDragging else { return }
+        pickSide(for: block)
+        placeResizeControls()
     }
 
     private func set(_ block: GamepadBlock, center: CGPoint, scale: CGFloat) {
@@ -614,32 +644,86 @@ private final class GamepadView: UIView {
     private func toggleResizing(_ block: GamepadBlock) {
         TouchGamepad.haptic.impactOccurred()
         guard resizing != block else { return endResizing() }
-        resizeHandle.finish()
+        endResizing()
         resizing = block
+        pickSide(for: block)
         resizeHandle.isHidden = false
-        placeResizeHandle()
+        scaleButton.isHidden = false
+        placeResizeControls()
         hideResizeLater()
     }
 
-    // Стрелка — у верхнего угла блока, с той стороны, где до края экрана дальше; пока её тянут, сторона не меняется.
-    private func placeResizeHandle() {
-        guard let block = resizing else { return }
-        let box = frame(of: block), half = ResizeHandle.size / 2
-        if !resizeHandle.isDragging { resizeHandle.left = box.midX > bounds.midX }
-        let x = resizeHandle.left ? box.minX - 14 : box.maxX + 14
-        resizeHandle.center = CGPoint(x: min(max(x, half), bounds.width - half),
-                                      y: min(max(box.minY, half), bounds.height - half))
+    // Стрелка — у верхнего угла блока, с той стороны, где до края экрана дальше. Пока меняют размер, сторона та же.
+    private func pickSide(for block: GamepadBlock) {
+        resizeHandle.left = frame(of: block).midX > bounds.midX
     }
 
-    // Противоположный угол блока стоит на месте, пока есть куда расти; дальше блок отодвигается от края.
+    // Стрелка — вплотную к блоку, кнопка — за ней, дальше от блока.
+    private func placeResizeControls() {
+        guard let block = resizing else { return }
+        scaleButton.scale = layout[block]?.scale ?? 1
+        guard followBlock == nil else { return }
+        let box = frame(of: block), left = resizeHandle.left, half = ResizeHandle.size / 2, width = ScaleButton.size.width
+        let x = (left ? box.minX - 14 : box.maxX + 14) + arrowLag.dx
+        let center = CGPoint(x: min(max(x, half + (left ? width : 0)), bounds.width - half - (left ? 0 : width)),
+                             y: min(max(box.minY + arrowLag.dy, half), bounds.height - half))
+        resizeHandle.center = center
+        scaleButton.center = CGPoint(x: center.x + (left ? -1 : 1) * (half + width / 2), y: center.y)
+    }
+
+    // Нажимать можно и на ходу: иначе касание прошло бы сквозь кнопку в игру.
+    private func catchUpWithBlock() {
+        UIView.animate(withDuration: 0.2, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.placeResizeControls()
+        }
+    }
+
+    // Угол блока, который при смене размера стоит на месте: нижний, напротив стрелки.
+    private func fixedCorner(of box: CGRect) -> CGPoint {
+        CGPoint(x: resizeHandle.left ? box.maxX : box.minX, y: box.maxY)
+    }
+
     private func resize(by shift: CGVector) {
         guard let block = resizing, let start = resizeStart else { return }
-        let left = resizeHandle.left, e = block.extent
-        let scale = block.scale(corner: CGPoint(x: start.corner.x + shift.dx, y: start.corner.y + shift.dy),
-                                fixed: start.fixed, left: left, s: pictureScale)
-        let unit = pictureScale * scale
-        set(block, center: CGPoint(x: start.fixed.x - (left ? e.maxX : e.minX) * unit, y: start.fixed.y - e.maxY * unit),
+        let corner = CGPoint(x: start.corner.x + shift.dx, y: start.corner.y + shift.dy)
+        resize(block, to: block.scale(corner: corner, fixed: start.fixed, left: resizeHandle.left, s: pictureScale),
+               fixed: start.fixed)
+    }
+
+    // Угол fixed стоит на месте, пока есть куда расти; дальше блок отодвигается от края.
+    private func resize(_ block: GamepadBlock, to scale: CGFloat, fixed: CGPoint) {
+        let e = block.extent, unit = pictureScale * scale
+        set(block, center: CGPoint(x: fixed.x - (resizeHandle.left ? e.maxX : e.minX) * unit, y: fixed.y - e.maxY * unit),
             scale: scale)
+    }
+
+    // Кнопка размера. Угол запоминаем на весь круг: у края экрана большой блок отодвигается, а вернуться должен туда,
+    // где был. Стрелка и кнопка догоняют блок, когда нажимать перестали: иначе кнопка уходила бы из-под пальца, и
+    // второе нажатие попадало бы в картинку.
+    private func nextScale() {
+        guard let block = resizing, !resizeHandle.isDragging else { return }
+        TouchGamepad.haptic.impactOccurred()
+        grips[block]?.finish()  // точку ещё держат: дрогнувший палец вернул бы блок на старое место
+        let fixed = cycleFixed ?? fixedCorner(of: frame(of: block))
+        cycleFixed = fixed
+        followBlock?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.followBlock = nil
+                self?.catchUpWithBlock()
+            }
+        }
+        followBlock = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.followSeconds, execute: work)
+        resize(block, to: GamepadBlock.nextPreset(after: layout[block]?.scale ?? 1), fixed: fixed)
+        saveLayout()
+        hideResizeLater()
+    }
+
+    private func endCycle() {
+        cycleFixed = nil
+        followBlock?.cancel()
+        followBlock = nil
     }
 
     private func hideResizeLater() {
@@ -653,23 +737,17 @@ private final class GamepadView: UIView {
     private func endResizing() {
         guard resizing != nil else { return }
         resizeHandle.finish()
+        endCycle()
         hideResize?.cancel()
         resizing = nil
         resizeHandle.isHidden = true
+        scaleButton.isHidden = true
     }
 
     private func saveLayout() {
         do { try layout.save() } catch {
             TouchGamepad.log("раскладка геймпада не сохранена: \(error.localizedDescription)")
         }
-    }
-
-    // Радиус скругления экрана (закрытое свойство UIScreen); у iPhone 17 Pro Max около 62 точек.
-    private static func displayCornerRadius(_ screen: UIScreen?) -> CGFloat {
-        let key = "_displayCornerRadius"
-        guard let screen, screen.responds(to: NSSelectorFromString(key)),
-              let radius = screen.value(forKey: key) as? CGFloat, radius > 0 else { return 55 }
-        return radius
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {

@@ -4,8 +4,9 @@
 // - правый — A, B, X, Y с RT и RB; левый — крестовина с LT и LB; у обоих точка посередине ромба кнопок;
 // - верхний — «Вид», «Меню» и клавиатура; точка справа от них.
 // За точку (GripDot) блок тянут сразу, без удержания. Долгое нажатие на точку левого или правого блока показывает
-// сбоку от него диагональную стрелку (ResizeHandle): за неё меняют размер блока, от 50 до 200 %. Блок целиком остаётся
-// на экране. Место и размер — в файле, а не в UserDefaults: во время игры главный бандл подменён на бандл игры.
+// сбоку от него диагональную стрелку (ResizeHandle): за неё меняют размер блока, от 50 до 200 %. Рядом со стрелкой —
+// кнопка с текущим размером (ScaleButton): каждое нажатие ставит следующий из готовых размеров, по кругу. Блок целиком
+// остаётся на экране. Место и размер — в файле, а не в UserDefaults: во время игры главный бандл подменён на бандл игры.
 
 import UIKit
 
@@ -13,6 +14,19 @@ enum GamepadBlock: String, CaseIterable {
     case right, left, top
 
     static let scales: ClosedRange<CGFloat> = 0.5...2
+    static let presets: [CGFloat] = [1, 1.5, 0.75, 0.85]  // готовые размеры, в порядке переключения
+
+    // Размер, как он написан на кнопке: «1×», «0.75×» — до сотых, без лишних нулей.
+    static func label(_ scale: CGFloat) -> String {
+        Double(scale).formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US_POSIX"))) + "×"
+    }
+
+    // Следующий готовый размер. Размер, подобранный стрелкой, — не из готовых: после него — первый, 1×. Сравниваем
+    // надписи: 0.998 на кнопке — уже «1×», и нажатие должно вести дальше, а не снова к 1×.
+    static func nextPreset(after scale: CGFloat) -> CGFloat {
+        guard let i = presets.firstIndex(where: { label($0) == label(scale) }) else { return presets[0] }
+        return presets[(i + 1) % presets.count]
+    }
 
     var resizable: Bool { self != .top }
 
@@ -171,13 +185,69 @@ final class GripDot: UIView {
     }
 }
 
+// Тёмная подложка стрелки и кнопки размера; пока на ней палец — зелёная.
+private final class Plate: UIView {
+    var isActive = false { didSet { paint() } }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        layer.cornerRadius = frame.height / 2
+        layer.borderColor = UIColor(white: 1, alpha: 0.7).cgColor
+        layer.borderWidth = 1.5
+        isUserInteractionEnabled = false
+        paint()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func paint() {
+        backgroundColor = isActive ? UIColor(red: 0.11, green: 0.62, blue: 0.46, alpha: 1)
+            : UIColor(white: 0.1, alpha: 0.85)
+    }
+}
+
+// Кнопка рядом со стрелкой: на ней текущий размер блока, нажатие — следующий готовый (GamepadBlock.presets).
+final class ScaleButton: UIControl {
+    static let size = CGSize(width: 68, height: ResizeHandle.size)
+    var onPress: (() -> Void)?
+    private let plate = Plate(frame: CGRect(origin: .zero, size: ScaleButton.size).insetBy(dx: 3, dy: 6))
+    private let label = UILabel()
+
+    var scale: CGFloat = 1 {
+        didSet {
+            label.text = GamepadBlock.label(scale)
+            accessibilityValue = label.text
+        }
+    }
+
+    override var isHighlighted: Bool { didSet { plate.isActive = isHighlighted } }
+
+    init() {
+        super.init(frame: CGRect(origin: .zero, size: Self.size))
+        addSubview(plate)
+        label.frame = plate.frame.insetBy(dx: 5, dy: 0)
+        label.font = .monospacedDigitSystemFont(ofSize: 15, weight: .bold)
+        label.textColor = .white
+        label.textAlignment = .center
+        label.adjustsFontSizeToFitWidth = true
+        addSubview(label)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityLabel = "Size"
+        // По касанию, а не по отпусканию, как и у кнопок геймпада: быстрые нажатия подряд не теряются.
+        addAction(UIAction { [weak self] _ in self?.onPress?() }, for: .touchDown)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+}
+
 // Двунаправленная диагональная стрелка сбоку от блока: тянут от блока — он растёт, к блоку — уменьшается.
 final class ResizeHandle: UIView {
     static let size: CGFloat = 48
     var onStart: (() -> Void)?
     var onDrag: ((CGVector) -> Void)?  // сдвиг пальца от начала
     var onEnd: (() -> Void)?
-    private let plate = UIView()
+    private let plate = Plate(frame: CGRect(x: 6, y: 6, width: size - 12, height: size - 12))
     private let arrow = UIImageView()
     private var start: CGPoint?
     var isDragging: Bool { start != nil }
@@ -189,11 +259,6 @@ final class ResizeHandle: UIView {
 
     init() {
         super.init(frame: CGRect(x: 0, y: 0, width: Self.size, height: Self.size))
-        plate.frame = bounds.insetBy(dx: 6, dy: 6)
-        plate.layer.cornerRadius = plate.bounds.width / 2
-        plate.layer.borderColor = UIColor(white: 1, alpha: 0.7).cgColor
-        plate.layer.borderWidth = 1.5
-        plate.isUserInteractionEnabled = false
         addSubview(plate)
         arrow.image = UIImage(systemName: "arrow.up.left.and.arrow.down.right",
                               withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .bold))
@@ -201,20 +266,14 @@ final class ResizeHandle: UIView {
         arrow.contentMode = .center
         arrow.frame = bounds
         addSubview(arrow)
-        paint()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private func paint() {
-        plate.backgroundColor = start == nil ? UIColor(white: 0.1, alpha: 0.85)
-            : UIColor(red: 0.11, green: 0.62, blue: 0.46, alpha: 1)
-    }
-
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard start == nil, let touch = touches.first else { return }
         start = touch.location(in: superview)
-        paint()
+        plate.isActive = true
         onStart?()
     }
 
@@ -229,7 +288,7 @@ final class ResizeHandle: UIView {
     func finish() {
         guard start != nil else { return }
         start = nil
-        paint()
+        plate.isActive = false
         onEnd?()
     }
 }
